@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Koora Club</title>
+<meta name="claude:search" content="A playable phone and browser build of Koora Club, a pixel-art street football life sim set in Jeddah. The player taps to walk around small rooms, trains, works and eats, plays short mini-games, and picks move cards in a weekly match. Sunset title art, chunky pixel lettering, English and Arabic.">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Koora Club">
+<meta name="theme-color" content="#0d0f14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+@font-face{font-family:Koora;src:url(koora.ttf)}
+html,body{margin:0;height:100%;background:#0d0f14;color:#fff2d1;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#game{position:fixed;left:0;top:0;transform-origin:0 0;outline:none;touch-action:none;display:block}
+#safe{position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#load{position:fixed;inset:0;display:grid;align-content:start;justify-items:center;gap:16px;padding:calc(12vh + env(safe-area-inset-top)) 20px 20px;text-align:center;font:20px/1.4 Koora,ui-monospace,monospace;background:#3f4a78 url(title.png) 30% 100%/cover no-repeat;image-rendering:pixelated;text-shadow:0 2px 0 #28161e}
+#load h1{margin:0;font:400 clamp(48px,14vmin,88px)/1 Koora,ui-monospace,monospace;color:#f6c850;text-shadow:0 4px 0 #28161e}
+#load p{margin:0;max-width:34ch}
+#bar{width:min(280px,70vw);height:14px;border:4px solid #28161e;background:#28161e}
+#fill{height:100%;width:0;background:#f6c850}
+button{font:inherit;color:#28161e;background:#f6c850;border:4px solid #28161e;padding:10px 26px;min-height:52px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="-1"></canvas>
+<div id="safe"></div>
+<div id="load">
+<h1>Koora Club</h1>
+<div id="bar" role="progressbar" aria-label="Loading"><div id="fill"></div></div>
+<p id="msg">Loading the game.</p>
+<button id="go" hidden>Play here anyway</button>
+</div>
+<script>
+{
+  const PWA = true, V = "07cafa207e", SIZES = {"Build/Web.loader.js": 18864, "Build/Web.framework.js": 440383, "Build/Web.wasm": 28042790, "Build/Web.data": 15146648, "koora.ttf": 51020, "title.png": 15936, "icon-180.png": 3690, "icon-512.png": 6444, "manifest.webmanifest": 337};
+  const $ = id => document.getElementById(id), canvas = $("game");
+  const touchPhone = matchMedia("(pointer: coarse)").matches;
+  const bar = k => { $("fill").style.width = Math.round(k * 100) + "%"; };
+  const fail = m => { $("load").hidden = false; $("bar").hidden = true; $("msg").textContent = "The game could not start: " + m; };
+
+  // ---- Fit the screen. Held upright, the game is drawn sideways, so it also works with the rotation lock on. ----
+  let turned = false, W = 0, H = 0, X = 0;
+  const layout = () => {
+    const vw = innerWidth, vh = innerHeight, pad = getComputedStyle($("safe"));
+    turned = touchPhone && vh > vw;
+    // keep the bottom buttons clear of the home indicator (sideways, the game's bottom is the phone's left edge)
+    const low = turned ? parseFloat(pad.paddingLeft) : parseFloat(pad.paddingBottom);
+    W = turned ? vh : vw; H = (turned ? vw : vh) - low; X = vw;
+    canvas.style.width = W + "px"; canvas.style.height = H + "px";
+    canvas.style.transform = turned ? `translate(${X}px,0) rotate(90deg)` : "none";
+  };
+  layout();
+  addEventListener("resize", layout);
+  addEventListener("orientationchange", () => setTimeout(layout, 300));
+
+  // Unity works out sizes and touch positions from the canvas's box: give it the box as the game sees it.
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, W, H);
+
+  // Every touch is taken here and passed on in the game's own coordinates. This also stops the browser's made-up
+  // mouse clicks, scrolling and zooming.
+  const place = t => turned ? [t.clientY, X - t.clientX] : [t.clientX, t.clientY];
+  const pass = e => {
+    if (!e.isTrusted || !$("load").hidden) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const conv = list => Array.from(list, t => { const [x, y] = place(t); return new Touch({ identifier: t.identifier, target: canvas, clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y }); });
+    canvas.dispatchEvent(new TouchEvent(e.type, { bubbles: true, cancelable: true, touches: conv(e.touches), targetTouches: conv(e.targetTouches), changedTouches: conv(e.changedTouches) }));
+  };
+  for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"]) window.addEventListener(t, pass, { passive: false, capture: true });
+  for (const t of ["gesturestart", "dblclick", "contextmenu"]) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+
+  // ---- Load ----
+  const start = (file, share) => {
+    const s = document.createElement("script");
+    s.src = file("Build/Web.loader.js");
+    s.onerror = () => fail("a file did not load.");
+    s.onload = () => createUnityInstance(canvas, {
+      dataUrl: file("Build/Web.data"), frameworkUrl: file("Build/Web.framework.js"), codeUrl: file("Build/Web.wasm"),
+      streamingAssetsUrl: "StreamingAssets", companyName: "MayMood Games", productName: "Koora Club", productVersion: "0.9",
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 3), autoSyncPersistentDataPath: true,
+      showBanner: (m, type) => { if (type === "error") fail(m); }
+    }, share)
+      .then(u => { window.koora = u; $("load").hidden = true; })
+      .catch(e => fail(String(e && e.message || e)));
+    document.body.append(s);
+  };
+
+  if (!PWA) {
+    // The private page: the host does not serve .data files, so the data is JSON text, handed to Unity as bytes.
+    const realFetch = window.fetch.bind(window);
+    let a = 0, b = 0;
+    const show = () => bar(0.7 * a + 0.3 * b);
+    const loadData = async () => {
+      const r = await realFetch("Build/Web.data.json");
+      if (!r.ok) throw new Error("the game data did not download (" + r.status + ").");
+      const rd = r.body.getReader(), dec = new TextDecoder(), text = [];
+      for (let got = 0; ;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        got += value.length; text.push(dec.decode(value, { stream: true }));
+        a = Math.min(1, got / SIZES["Build/Web.data.json"]); show();
+      }
+      const j = JSON.parse(text.join("")), out = new Uint8Array(j.size);
+      let o = 0;
+      for (const p of j.parts) { const s = atob(p); for (let i = 0; i < s.length; i++) out[o++] = s.charCodeAt(i); }
+      return new Response(out, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(j.size) } });
+    };
+    window.fetch = (u, o) => String(u && u.url || u).endsWith("Build/Web.data") ? loadData() : realFetch(u, o);
+    start(f => f, p => { b = p; show(); });
+  } else {
+    // The offline copy: every file goes into this phone's cache once; sw.js then answers from there.
+    const NAME = "koora-" + V, url = f => new URL(f + "?v=" + V, location.href).href;
+    const save = async () => {
+      const cache = await caches.open(NAME), files = Object.keys(SIZES);
+      const all = files.reduce((n, f) => n + SIZES[f], 0);
+      let done = 0;
+      for (const f of files) {
+        const key = f.startsWith("Build/") ? url(f) : new URL(f, location.href).href;
+        if (!(await cache.match(key))) {
+          const r = await fetch(url(f), { cache: "no-store" });
+          if (!r.ok) throw new Error(f + " did not download (" + r.status + ").");
+          const rd = r.body.getReader(), parts = [];
+          for (let got = 0; ;) {
+            const x = await rd.read();
+            if (x.done) break;
+            parts.push(x.value); got += x.value.length; bar(0.8 * Math.min(1, (done + got) / all));
+          }
+          const blob = new Blob(parts);
+          if (blob.size !== SIZES[f]) throw new Error("the download was cut short. Open it again with a connection.");
+          await cache.put(key, new Response(blob, { headers: { "Content-Type": r.headers.get("Content-Type") || "application/octet-stream" } }));
+        }
+        done += SIZES[f]; bar(0.8 * done / all);
+      }
+      // This version's own page too. The query gets past sw.js, which could answer with the previous version's page.
+      const home = new URL("./", location.href).href;
+      if (!(await cache.match(home))) {
+        const html = await fetch(home + "?fresh=" + V, { cache: "no-store" }).then(r => r.text()).catch(() => "");
+        if (!html.includes('V = "' + V + '"')) return;     // keep the previous version for offline, play this one now
+        await cache.put(home, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
+      }
+      for (const k of await caches.keys()) if (k.startsWith("koora-") && k !== NAME) await caches.delete(k);
+    };
+    (async () => {
+      const app = navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
+      if (!app && /iPhone|iPad/.test(navigator.userAgent)) {
+        // The Home Screen app keeps its own storage, so the download belongs there, not in the Safari tab.
+        $("bar").hidden = true; $("go").hidden = false;
+        $("msg").textContent = "To play offline: tap Share, then Add to Home Screen. Open Koora Club from its icon once while you have a connection.";
+        await new Promise(r => $("go").addEventListener("click", r, { once: true }));
+        $("go").hidden = true; $("bar").hidden = false;
+      }
+      $("msg").textContent = "Saving the game to this phone.";
+      await navigator.serviceWorker.register("sw.js");
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) await new Promise(r => { navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }); setTimeout(r, 4000); });
+      navigator.storage?.persist?.().catch(() => {});
+      await save();
+      start(url, p => bar(0.8 + 0.2 * p));
+    })().catch(e => fail(String(e && e.message || e)));
+  }
+}
+</script>
+</body>
+</html>
